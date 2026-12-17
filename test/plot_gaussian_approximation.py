@@ -8,26 +8,25 @@ import numpy as np
 import matplotlib.pyplot as plt
 from gaussian_approximation import (
     coulomb_kernel_gaussian_coefficients,
-    coulomb_kernel_gaussian_coefficients_optimized,
     coulomb_kernel_relative_error)
 
 
 def plot_approximation_error(r_min: float = 1e-2, r_max: float = 1e2, tol: float = 1e-6,
                              filename: str = "gaussian_approximation_error.pdf"):
     """
-    Visualize the relative approximation error of the quadrature-based and the
-    optimized Gaussian approximation of `1/r`, together with the exponents.
+    Visualize the relative approximation error of the quadrature-based (sinh-mapped)
+    Gaussian approximation of `1/r`, together with the exponents.
     """
     approximations = {
-        "quadrature": coulomb_kernel_gaussian_coefficients(r_min, r_max, tol),
-        "optimized":  coulomb_kernel_gaussian_coefficients_optimized(r_min, r_max, tol)}
+        "quadrature": coulomb_kernel_gaussian_coefficients(r_min, r_max, tol)}
     r = np.geomspace(r_min / 10, r_max * 10, 20001)
     fig, axs = plt.subplots(1, 2, figsize=(11, 4))
     for label, (weights, kappa) in approximations.items():
         err = np.abs(coulomb_kernel_relative_error(weights, kappa, r))
         axs[0].loglog(r, err, label=f"{label} ({len(kappa)} Gaussians)")
-        # effective quadrature step size `w_i sqrt(pi) / (2 sqrt(kappa_i))`
-        # (constant for the trapezoidal rule) versus length scale of each Gaussian
+        # effective quadrature step size `w_i sqrt(pi) / (2 sqrt(kappa_i))` versus length
+        # scale of each Gaussian (constant for a trapezoidal rule after substituting
+        # `t = exp(s)`; approaches `delta` for large `kappa_i` for the sinh-mapped rule)
         axs[1].semilogx(1 / np.sqrt(kappa), weights * np.sqrt(np.pi / kappa) / 2, ".-", label=label)
     axs[0].axhline(tol, color="k", linestyle=":", label="tolerance")
     for ax in axs:
@@ -52,4 +51,4 @@ def plot_approximation_error(r_min: float = 1e-2, r_max: float = 1e2, tol: float
 
 
 if __name__ == "__main__":
-    plot_approximation_error()
+    plot_approximation_error(r_min = 1e-8, r_max = 1e4, tol = 1e-8)

@@ -4,7 +4,6 @@ Approximate the Coulomb kernel `1/r` by a sum of Gaussians.
 
 import numpy as np
 from scipy.special import erfcinv
-from scipy.optimize import least_squares
 
 
 def coulomb_kernel_gaussian_coefficients(r_min: float, r_max: float, tol: float = 1e-10):
@@ -14,33 +13,55 @@ def coulomb_kernel_gaussian_coefficients(r_min: float, r_max: float, tol: float 
 
         1/r ≈ sum_i weights[i] * exp(-kappa[i] * r^2),
 
-    with relative error approximately bounded by `tol` for `r_min <= r <= r_max`.
+    with relative error bounded by `tol` for `r_min <= r <= r_max`.
 
-    Derivation: starting from the integral representation
-    `1/r = 2/sqrt(pi) * int_0^inf exp(-r^2 t^2) dt` and substituting `t = exp(s)`,
-    one obtains `1/r = 2/sqrt(pi) * int_{-inf}^{inf} exp(-r^2 exp(2 s) + s) ds`.
-    The integrand is analytic in the strip `|Im(s)| < pi/4` and decays
-    (doubly) exponentially, such that the trapezoidal rule with step size `h`
-    converges exponentially with discretization error ~ exp(-pi^2 / (2 h)).
-    The integration domain is truncated to `[s_min, s_max]` such that the
-    neglected tails are below `tol` (relative to `1/r`) within `[r_min, r_max]`.
+    Uses the sinh-mapping construction of Appendix B in
+
+        S. R. White and M. J. Lindsey
+        Nested gausslet basis sets
+        J. Chem. Phys. 159, 234112 (2023)
+        doi:10.1063/5.0180092, arXiv:2309.10704
+
+    but with parameters derived from `r_min`, `r_max` and `tol` instead of fixed
+    values (the paper uses step size 0.3, `c = 0.03` and 45 terms, for an accuracy
+    of 7-8 digits for `1e-3 <= r <= 10`).
+
+    Starting from `1/r = 2/sqrt(pi) * int_0^inf exp(-r^2 t^2) dt`, the substitution
+    `t = c * sinh(u)` is applied, followed by the midpoint rule on the grid
+    `u = delta/2, 3 delta/2, ...` up to `max_u`, resulting in
+
+        kappa[i]   = (c * sinh(u[i]))^2,
+        weights[i] = 2 * delta / sqrt(pi) * sqrt(kappa[i] + c^2).
+
+    The mapping is linear for small `u` (uniform grid in `t`, resolving
+    the large-`r` behavior) and exponential for large `u` (geometric grid
+    in `t`, as for a logarithmic substitution). The parameters are chosen as:
+
+      - Step size `delta`: the integrand is analytic in a strip around the real
+        `u`-axis, and the discretization error behaves as ~ exp(-pi^2 / (2 delta)).
+      - Scale `c`: for small `u`, the grid in `t` is approximately uniform with
+        spacing `c * delta`, which must resolve `exp(-r^2 t^2)` up to `r = r_max`.
+      - Cut-off `max_u`: the neglected tail relative to `1/r` is
+        `erfc(r * c * sinh(max_u))`, largest for `r = r_min`.
+
+    The safety factors were calibrated numerically (maximum error at most
+    about 0.8 * tol for a wide range of parameters). Compared to a trapezoidal
+    rule after the substitution `t = exp(s)`, which needs a long tail of
+    Gaussians with `kappa * r_max^2 << 1`, this requires 2-5x fewer terms,
+    e.g. 37 terms for `r` in `[1e-2, 1e2]` and `tol = 1e-6`.
     """
     assert 0 < r_min <= r_max
     assert 0 < tol < 1
-    # step size from discretization error estimate exp(-pi^2 / (2 h)) <= tol / 4
-    # (the actual error has a prefactor of about 2, hence the safety margin)
-    h = np.pi**2 / (2 * np.log(4 / tol))
-    # lower cut-off: neglected tail relative to 1/r is 2/sqrt(pi) * r * exp(s_min),
-    # largest for r = r_max
-    s_min = np.log(0.25 * tol * np.sqrt(np.pi) / (2 * r_max))
-    # upper cut-off: neglected tail relative to 1/r is erfc(r * exp(s_max)),
-    # largest for r = r_min
-    s_max = np.log(erfcinv(0.25 * tol) / r_min)
-    # quadrature nodes (endpoints of the truncated interval included)
-    n = int(np.ceil((s_max - s_min) / h)) + 1
-    s = s_min + h * np.arange(n)
-    kappa   = np.exp(2 * s)
-    weights = 2 / np.sqrt(np.pi) * h * np.exp(s)
+    # error budget `tol / 8` for discretization and for truncation each
+    delta = np.pi**2 / (2 * np.log(8 / tol))
+    c = 0.35 * np.pi / (r_max * delta * np.sqrt(np.log(8 / tol)))
+    max_u = np.arcsinh(erfcinv(tol / 8) / (r_min * c))
+    # midpoint grid `delta/2, 3 delta/2, ...` up to `max_u` (at least one point)
+    n = max(int(np.floor((max_u - 0.5 * delta) / delta)) + 1, 1)
+    u = (np.arange(n) + 0.5) * delta
+    t = c * np.sinh(u)
+    kappa   = t**2
+    weights = 2 * delta / np.sqrt(np.pi) * np.sqrt(t**2 + c**2)
     return weights, kappa
 
 
@@ -58,128 +79,3 @@ def coulomb_kernel_relative_error(weights, kappa, r):
     of the Gaussian approximation of `1/r` at the points `r`.
     """
     return evaluate_gaussian_approximation(weights, kappa, r) * np.asarray(r) - 1
-
-
-def refine_coulomb_kernel_gaussian_coefficients(weights, kappa, r_min: float, r_max: float,
-                                                points_per_term: int = 16,
-                                                lawson_iterations: int = 10,
-                                                max_nfev: int = 200,
-                                                tol: float = 0):
-    """
-    Refine the coefficients `weights` and exponents `kappa` of a Gaussian
-    approximation of `1/r` by nonlinear least squares, minimizing the relative
-    error `r * sum_i weights[i] * exp(-kappa[i] * r^2) - 1` on a logarithmic grid
-    in `[r_min, r_max]`.
-
-    The optimization is performed with respect to `log(weights)` and `log(kappa)`,
-    which keeps all weights and exponents positive (and avoids cancellations).
-    The exponents are confined to the initial range (extended by a factor
-    `e^2` in each direction) to prevent Gaussians from drifting out of
-    `[r_min, r_max]`, where they would become ineffective.
-
-    To approach the minimax (instead of L2) solution, the least squares problem
-    is solved repeatedly with residual weights updated via Lawson's algorithm.
-    The iteration stops early once the maximum error reaches `tol` or does not
-    decrease anymore. Returns the refined `weights`, `kappa` and the maximum
-    relative error on the sampling grid.
-
-    Note: the refinement is only effective if the initial Gaussians are
-    well distributed across `[r_min, r_max]`, e.g., as generated by
-    `coulomb_kernel_gaussian_initial_guess`; Gaussians with `kappa * r_max^2 << 1`
-    (as appearing in the tails of the quadrature from
-    `coulomb_kernel_gaussian_coefficients`) are almost linearly dependent,
-    such that the optimization stalls.
-    """
-    assert 0 < r_min <= r_max
-    weights = np.asarray(weights, dtype=float)
-    kappa   = np.asarray(kappa,   dtype=float)
-    assert weights.shape == kappa.shape and weights.ndim == 1
-    assert np.all(weights > 0) and np.all(kappa > 0)
-    n = len(kappa)
-    # work in units of `r_min` (i.e., on `[1, r_max / r_min]`) to make the
-    # result independent of the length scale, since `1/r` is homogeneous
-    weights = weights * r_min
-    kappa   = kappa * r_min**2
-    r = np.geomspace(1, r_max / r_min, max(points_per_term * n, 400))
-    r2 = r**2
-
-    def rel_error(x):
-        return np.exp(-np.outer(r2, np.exp(x[n:]))) @ np.exp(x[:n]) * r - 1
-
-    # residuals and Jacobian, with `sq` the square roots of the residual weights
-    def fun(x, sq):
-        return sq * rel_error(x)
-
-    def jac(x, sq):
-        a = np.exp(x[n:])
-        jw = (sq * r)[:, None] * np.exp(-np.outer(r2, a)) * np.exp(x[:n])
-        return np.hstack([jw, -jw * np.outer(r2, a)])
-
-    x = np.concatenate([np.log(weights), np.log(kappa)])
-    lb = np.concatenate([np.full(n, -np.inf), np.full(n, np.log(kappa.min()) - 2)])
-    ub = np.concatenate([np.full(n,  np.inf), np.full(n, np.log(kappa.max()) + 2)])
-    x = np.clip(x, lb, ub)
-    best_x, best_err = x, np.max(np.abs(rel_error(x)))
-    rho = np.full(len(r), 1 / len(r))
-    for _ in range(max(lawson_iterations, 1)):
-        # overflows can occur for rejected trial steps
-        with np.errstate(over="ignore", invalid="ignore"):
-            x = least_squares(fun, x, jac=jac, args=(np.sqrt(rho),), method="trf",
-                              bounds=(lb, ub), max_nfev=max_nfev,
-                              xtol=1e-15, ftol=1e-15, gtol=1e-15).x
-        e = np.abs(rel_error(x))
-        err = np.max(e)
-        improved = err < 0.99 * best_err
-        if err < best_err:
-            best_x, best_err = x, err
-        if best_err <= tol or not improved:
-            break
-        # Lawson update of residual weights
-        rho = rho * e
-        rho /= np.sum(rho)
-    return np.exp(best_x[:n]) / r_min, np.exp(best_x[n:]) / r_min**2, best_err
-
-
-def coulomb_kernel_gaussian_initial_guess(r_min: float, r_max: float, n: int):
-    """
-    Initial guess for a Gaussian approximation of `1/r` with `n` terms on
-    `[r_min, r_max]`, intended as starting point for
-    `refine_coulomb_kernel_gaussian_coefficients`: trapezoidal rule (see
-    `coulomb_kernel_gaussian_coefficients`) on `n` equidistant nodes in
-    `s = log(sqrt(kappa))` covering only the range relevant for `[r_min, r_max]`.
-    """
-    assert 0 < r_min <= r_max
-    assert n >= 2
-    s = np.linspace(np.log(0.3 / r_max), np.log(5 / r_min), n)
-    h = s[1] - s[0]
-    kappa   = np.exp(2 * s)
-    weights = 2 / np.sqrt(np.pi) * h * np.exp(s)
-    return weights, kappa
-
-
-def coulomb_kernel_gaussian_coefficients_optimized(r_min: float, r_max: float, tol: float = 1e-6,
-                                                   max_terms: int = 200, **kwargs):
-    """
-    Compute an optimized Gaussian approximation of `1/r` (coefficients `weights`
-    and exponents `kappa`) with maximum relative error `tol` for `r_min <= r <= r_max`,
-    using as few terms as found by increasing the number of terms starting from
-    the asymptotically optimal estimate `n ≈ log(1/tol) * log(8 (r_max/r_min)^2) / pi^2`
-    (Braess and Hackbusch, IMA J. Numer. Anal. 25, 685 (2005)).
-
-    Additional keyword arguments are passed to `refine_coulomb_kernel_gaussian_coefficients`.
-    Note that the refinement becomes slow (minutes) for high accuracies
-    and wide ranges; the number of terms is about 2x smaller than the one
-    from `coulomb_kernel_gaussian_coefficients` (e.g., 38 instead of 81 terms
-    for `r` in `[1e-2, 1e2]` and `tol = 1e-6`).
-    """
-    assert 0 < r_min <= r_max
-    assert 0 < tol < 1
-    n = max(int(np.log(1 / tol) * np.log(8 * (r_max / r_min)**2) / np.pi**2), 2)
-    while n <= max_terms:
-        weights, kappa = coulomb_kernel_gaussian_initial_guess(r_min, r_max, n)
-        weights, kappa, err = refine_coulomb_kernel_gaussian_coefficients(
-            weights, kappa, r_min, r_max, tol=tol, **kwargs)
-        if err <= tol:
-            return weights, kappa
-        n = max(n + 1, int(np.ceil(1.05 * n)))
-    raise RuntimeError(f"no approximation with at most {max_terms} terms and tolerance {tol} found")
