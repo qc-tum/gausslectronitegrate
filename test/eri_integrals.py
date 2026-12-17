@@ -3,7 +3,7 @@ Evaluate the electron repulsion integrals for Gausslet orbitals.
 """
 
 import numpy as np
-from gaussian_integrals import gaussian_coulomb_integral_3d
+from gaussian_integrals import gaussian_coulomb_integral_3d, gaussian_gaussian_integral_1d
 
 
 def _eri_gausslet_factors(gauss_coeffs, coeff_indices, shifts):
@@ -84,4 +84,40 @@ def eri_gausslet_integrals(gauss_coeffs, coeff_indices, centers_list, tol: float
             for i2, d2 in zip(indices[2], product[2])
             for i1, d1 in zip(indices[1], product[1])
             for i0, d0 in zip(indices[0], product[0]))
+    return overlaps
+
+
+def eri_gausslet_integrals_factorized(gauss_coeffs, coeff_indices, centers_list,
+                                      coul_weights, coul_kappa):
+    """
+    Evaluate the electron repulsion integrals for Gausslet orbitals
+    with coordinates at integer `centers`,
+    based on a Gaussian approximation of the Coulomb kernel.
+    """
+    # unique pair shifts
+    pair_shifts = list({
+        (centers[0][n] - centers[1][n],
+         centers[2][n] - centers[3][n])
+            for centers in centers_list
+            for n in range(3)})
+    products, product_indices = _eri_gausslet_products(gauss_coeffs, coeff_indices, pair_shifts)
+    overlaps = {}
+    for centers in centers_list:
+        assert len(centers) == 4
+        assert (len(centers[0]) == 3
+            and len(centers[1]) == 3
+            and len(centers[2]) == 3
+            and len(centers[3]) == 3)
+        product = [products[(centers[0][n] - centers[1][n], centers[2][n] - centers[3][n])]
+                   for n in range(3)]
+        overlap = 0
+        for weight, kappa in zip(coul_weights, coul_kappa):
+            terms = [
+                sum(d * gaussian_gaussian_integral_1d(kappa, 1. / 3,
+                            0.5 * (  (centers[0][n] + centers[1][n])
+                                   - (centers[2][n] + centers[3][n]) + i / 3))
+                    for i, d in zip(product_indices, product[n]))
+                for n in range(3)]
+            overlap += weight * terms[0] * terms[1] * terms[2]
+        overlaps[centers] = overlap
     return overlaps

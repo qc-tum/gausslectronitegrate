@@ -23,31 +23,31 @@ def plot_approximation_error(r_min: float = 1e-2, r_max: float = 1e2, tol: float
         "optimized":  coulomb_kernel_gaussian_coefficients_optimized(r_min, r_max, tol)}
     r = np.geomspace(r_min / 10, r_max * 10, 20001)
     fig, axs = plt.subplots(1, 2, figsize=(11, 4))
-    for label, (weights, alpha) in approximations.items():
-        err = np.abs(coulomb_kernel_relative_error(weights, alpha, r))
-        axs[0].loglog(r, err, label=f"{label} ({len(alpha)} Gaussians)")
-        # effective quadrature step size `w_k sqrt(pi) / (2 sqrt(alpha_k))`
+    for label, (weights, kappa) in approximations.items():
+        err = np.abs(coulomb_kernel_relative_error(weights, kappa, r))
+        axs[0].loglog(r, err, label=f"{label} ({len(kappa)} Gaussians)")
+        # effective quadrature step size `w_i sqrt(pi) / (2 sqrt(kappa_i))`
         # (constant for the trapezoidal rule) versus length scale of each Gaussian
-        axs[1].semilogx(1 / np.sqrt(alpha), weights * np.sqrt(np.pi / alpha) / 2, ".-", label=label)
+        axs[1].semilogx(1 / np.sqrt(kappa), weights * np.sqrt(np.pi / kappa) / 2, ".-", label=label)
     axs[0].axhline(tol, color="k", linestyle=":", label="tolerance")
     for ax in axs:
         ax.axvspan(r_min, r_max, color="gray", alpha=0.15)
         ax.legend()
     axs[0].set_xlabel(r"$r$")
-    axs[0].set_ylabel(r"$|r \sum_k w_k e^{-\alpha_k r^2} - 1|$")
+    axs[0].set_ylabel(r"$|r \sum_i w_i e^{-\kappa_i r^2} - 1|$")
     axs[0].set_ylim(tol * 1e-4, 1)
     axs[0].set_title(f"relative error of $1/r$ approximation, tol = {tol:g}")
-    axs[1].set_xlabel(r"$1/\sqrt{\alpha_k}$")
-    axs[1].set_ylabel(r"$w_k \sqrt{\pi} / (2 \sqrt{\alpha_k})$")
+    axs[1].set_xlabel(r"$1/\sqrt{\kappa_i}$")
+    axs[1].set_ylabel(r"$w_i \sqrt{\pi} / (2 \sqrt{\kappa_i})$")
     axs[1].set_title("Gaussian terms")
     fig.tight_layout()
     fig.savefig(filename)
     print(f"saved plot to '{filename}'")
-    for label, (weights, alpha) in approximations.items():
+    for label, (weights, kappa) in approximations.items():
         err = np.max(np.abs(coulomb_kernel_relative_error(
-            weights, alpha, np.geomspace(r_min, r_max, 100001))))
+            weights, kappa, np.geomspace(r_min, r_max, 100001))))
         print(f"{label}: r in [{r_min:g}, {r_max:g}], tol = {tol:g}: "
-              f"{len(alpha)} Gaussians, max. relative error {err:.3e}")
+              f"{len(kappa)} Gaussians, max. relative error {err:.3e}")
     plt.show()
 
 

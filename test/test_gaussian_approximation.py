@@ -19,11 +19,11 @@ def test_quadrature(r_min, r_max, tol):
     """
     Test that the quadrature-based approximation satisfies the tolerance.
     """
-    weights, alpha = coulomb_kernel_gaussian_coefficients(r_min, r_max, tol)
+    weights, kappa = coulomb_kernel_gaussian_coefficients(r_min, r_max, tol)
     assert np.all(weights > 0)
-    assert np.all(alpha > 0)
+    assert np.all(kappa > 0)
     r = np.geomspace(r_min, r_max, 100001)
-    err = np.max(np.abs(relative_error(weights, alpha, r)))
+    err = np.max(np.abs(relative_error(weights, kappa, r)))
     # allow for rounding errors at the limit of double precision
     assert err <= max(tol, 2e-14)
 
@@ -34,16 +34,16 @@ def test_refinement():
     and that the returned maximum error is consistent.
     """
     r_min, r_max, n = 1e-2, 1e2, 16
-    weights0, alpha0 = coulomb_kernel_gaussian_initial_guess(r_min, r_max, n)
-    weights, alpha, err = refine_coulomb_kernel_gaussian_coefficients(
-        weights0, alpha0, r_min, r_max)
+    weights0, kappa0 = coulomb_kernel_gaussian_initial_guess(r_min, r_max, n)
+    weights, kappa, err = refine_coulomb_kernel_gaussian_coefficients(
+        weights0, kappa0, r_min, r_max)
     assert len(weights) == n
-    assert len(alpha) == n
+    assert len(kappa) == n
     assert np.all(weights > 0)
-    assert np.all(alpha > 0)
+    assert np.all(kappa > 0)
     r = np.geomspace(r_min, r_max, 100001)
-    err0 = np.max(np.abs(relative_error(weights0, alpha0, r)))
-    err_fine = np.max(np.abs(relative_error(weights, alpha, r)))
+    err0 = np.max(np.abs(relative_error(weights0, kappa0, r)))
+    err_fine = np.max(np.abs(relative_error(weights, kappa, r)))
     assert err < 0.1 * err0
     # error on fine grid close to error on the sampling grid of the refinement
     assert err <= err_fine < 1.1 * err
@@ -55,11 +55,11 @@ def test_optimized(r_min, r_max, tol):
     Test that the optimized approximation satisfies the tolerance
     using significantly fewer terms than the quadrature.
     """
-    weights, alpha = coulomb_kernel_gaussian_coefficients_optimized(r_min, r_max, tol)
+    weights, kappa = coulomb_kernel_gaussian_coefficients_optimized(r_min, r_max, tol)
     assert np.all(weights > 0)
-    assert np.all(alpha > 0)
+    assert np.all(kappa > 0)
     r = np.geomspace(r_min, r_max, 100001)
-    err = np.max(np.abs(relative_error(weights, alpha, r)))
+    err = np.max(np.abs(relative_error(weights, kappa, r)))
     # small tolerance for points between the sampling grid points of the refinement
     assert err <= 1.05 * tol
     weights_quad, _ = coulomb_kernel_gaussian_coefficients(r_min, r_max, tol)
@@ -72,11 +72,10 @@ def test_scale_invariance():
     a rescaling `r -> c r`, since `1/r` is homogeneous.
     """
     tol, c = 1e-3, 7.
-    weights1, alpha1 = coulomb_kernel_gaussian_coefficients_optimized(1e-2, 1e2, tol)
-    weights2, alpha2 = coulomb_kernel_gaussian_coefficients_optimized(c * 1e-2, c * 1e2, tol)
+    weights1, kappa1 = coulomb_kernel_gaussian_coefficients_optimized(1e-2, 1e2, tol)
+    weights2, kappa2 = coulomb_kernel_gaussian_coefficients_optimized(c * 1e-2, c * 1e2, tol)
     assert len(weights1) == len(weights2)
     # the refinement works in units of `r_min`, but rounding differences
     # (e.g. in `r_max / r_min`) are amplified by the flat optimization landscape
     np.testing.assert_allclose(weights2, weights1 / c, rtol=1e-2)
-    np.testing.assert_allclose(alpha2, alpha1 / c**2, rtol=1e-2)
-
+    np.testing.assert_allclose(kappa2, kappa1 / c**2, rtol=1e-2)
